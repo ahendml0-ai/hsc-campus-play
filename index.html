@@ -48,6 +48,8 @@ a{color:#3fd0b6}
 <script>
 const PARTS=["campus.data.000.bin", "campus.data.001.bin", "campus.data.002.bin", "campus.data.003.bin", "campus.data.004.bin", "campus.data.005.bin", "campus.data.006.bin", "campus.data.007.bin", "campus.data.008.bin", "campus.data.009.bin", "campus.data.010.bin", "campus.data.011.bin", "campus.data.012.bin", "campus.data.013.bin"],TOTAL=1103310040,DATA='Build/campus.data';
 const $=id=>document.getElementById(id);
+const EMBED=window.top!==window.self;
+if(EMBED){for(const l of document.querySelectorAll('a[href*="hsc-campus/"]')){const p=l.closest('p');(p||l).remove()}}
 function fail(msg){$('err').style.display='block';$('err').textContent=msg;$('state').textContent='불러오지 못했습니다.'}
 // The data file is stored as gzip parts under 100MB each. Join and unpack them as one stream.
 const realFetch=window.fetch.bind(window);let got=0;
