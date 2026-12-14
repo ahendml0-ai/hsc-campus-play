@@ -51,26 +51,50 @@ const $=id=>document.getElementById(id);
 const EMBED=window.top!==window.self;
 if(EMBED){for(const l of document.querySelectorAll('a[href*="hsc-campus/"]')){const p=l.closest('p');(p||l).remove()}}
 function fail(msg){$('err').style.display='block';$('err').textContent=msg;$('state').textContent='불러오지 못했습니다.'}
-// The data file is stored as gzip parts under 100MB each. Join and unpack them as one stream.
-const realFetch=window.fetch.bind(window);let got=0;
+// The data file is stored as gzip parts under 100MB each. Download several at once, keep them in the
+// browser's cache storage for later visits, then join and unpack them in order as one stream.
+const SIZES=[72724492, 71230308, 71553652, 71220388, 71887625, 62769026, 53644497, 53640717, 55103090, 54399893, 54938903, 51487493, 60365092, 4117693],CTOTAL=SIZES.reduce((a,b)=>a+b,0),CACHE='hsc-campus-00ed969f',CONC=6;
+const realFetch=window.fetch.bind(window);let down=0,fromCache=0,t0=performance.now();
+function show(){
+  const pct=Math.min(100,100*down/CTOTAL),sec=(performance.now()-t0)/1000,mbps=down/1048576/Math.max(sec,.5);
+  $('fill').style.width=(90*pct/100).toFixed(1)+'%';
+  $('state').textContent=fromCache===PARTS.length?'저장된 자료를 불러오는 중… '+Math.round(pct)+'%':'내려받는 중… '+Math.round(pct)+'% · '+Math.round(down/1048576)+' / '+Math.round(CTOTAL/1048576)+'MB · 초당 '+mbps.toFixed(1)+'MB';
+}
+let store=null;
+const ready=(async()=>{try{store=await caches.open(CACHE);for(const k of await caches.keys())if(k.startsWith('hsc-campus-')&&k!==CACHE)caches.delete(k)}catch(e){store=null}})();
+async function grab(i){
+  await ready;const url='Build/'+PARTS[i];
+  if(store){const hit=await store.match(url);if(hit){const b=await hit.blob();if(b.size===SIZES[i]){fromCache++;down+=b.size;show();return b}}}
+  let lastErr;
+  for(let attempt=0;attempt<3;attempt++){
+    let got=0;
+    try{
+      const r=await realFetch(url,{cache:'no-store'});if(!r.ok)throw new Error('응답 '+r.status);
+      const rd=r.body.getReader(),bufs=[];
+      for(;;){const {done,value}=await rd.read();if(done)break;bufs.push(value);got+=value.length;down+=value.length;show()}
+      if(got!==SIZES[i])throw new Error('크기 불일치');
+      const blob=new Blob(bufs,{type:'application/octet-stream'});
+      if(store)store.put(url,new Response(blob)).catch(()=>{});
+      return blob;
+    }catch(e){lastErr=e;down-=got}
+  }
+  throw lastErr;
+}
 window.fetch=function(input,init){
   const url=typeof input==='string'?input:(input&&input.url)||String(input);
   if(!url.includes(DATA))return realFetch(input,init);
-  let i=0,reader=null;
+  const slots=[];let started=0,cur=0,reader=null;
+  const fill=()=>{while(started<PARTS.length&&started<cur+CONC){const p=grab(started);p.catch(()=>{});slots[started++]=p}};
   const stream=new ReadableStream({async pull(c){
     try{
       for(;;){
         if(!reader){
-          if(i>=PARTS.length){c.close();return}
-          const r=await realFetch('Build/'+PARTS[i++]);
-          if(!r.ok)throw new Error('조각 '+i+' 응답 '+r.status);
-          reader=r.body.pipeThrough(new DecompressionStream('gzip')).getReader();
+          if(cur>=PARTS.length){c.close();return}
+          fill();const blob=await slots[cur];slots[cur]=null;
+          reader=blob.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
         }
         const {done,value}=await reader.read();
-        if(done){reader=null;continue}
-        got+=value.length;
-        $('fill').style.width=(90*got/TOTAL).toFixed(1)+'%';
-        $('state').textContent='내려받는 중… '+Math.round(100*got/TOTAL)+'%';
+        if(done){reader=null;cur++;fill();continue}
         c.enqueue(value);return;
       }
     }catch(e){fail('데이터를 내려받는 중 문제가 생겼습니다. 새로 고침해 주세요. ('+e.message+')');c.error(e)}
